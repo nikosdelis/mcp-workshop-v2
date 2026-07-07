@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "dog-shelter": {
+      "type": "stdio",
+      "command": "dotnet",
+      "args": [
+        "run",
+        "--project",
+        "${workspaceFolder}/src/DogShelter.Mcp"
+      ]
+    }
+  }
+}

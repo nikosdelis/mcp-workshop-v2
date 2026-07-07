@@ -1,75 +1,61 @@
-# M0 · `start` — The AI-unaware REST API
+# M1 · `mcp-skeleton` — A minimal MCP server that says pong
 
-Welcome to **Tierheim Wuffhausen** 🐕 — a perfectly ordinary dog-shelter system.
-It has a REST API with Swagger, a little web frontend, an Aspire dashboard. It has **no idea AI agents exist**.
+The shelter system from M0 (API, frontend, AppHost) is untouched. New in this milestone: `src/DogShelter.Mcp`,
+a stdio MCP server with exactly **one trivial tool** (`ping`), wired into VS Code via `.vscode/mcp.json`.
 
-This is the starting point of the workshop. Everything we build in M1–M4 wraps the API without changing it.
+Goal: see the full plumbing work end-to-end *before* touching the real API.
 
-## What's in this milestone
+## What's new
 
-- `src/DogShelter.Api` — ASP.NET Core minimal API (.NET 10), in-memory data, 10 seeded dogs, Swagger UI
-- `src/DogShelter.Web` — deliberately simple Blazor page showing the dogs (auto-refreshes every 5 s)
-- `src/DogShelter.AppHost` — .NET Aspire AppHost that starts both with one command
-- **No MCP anywhere.** That's the point.
+- `src/DogShelter.Mcp` — console app using the official C# SDK ([`ModelContextProtocol` 1.4.0](https://www.nuget.org/packages/ModelContextProtocol))
+- `Tools/PingTool.cs` — one attribute-decorated tool
+- `.vscode/mcp.json` — tells VS Code / Copilot how to start the server
 
-## Endpoints
+Note: the MCP server is **not** part of the Aspire AppHost. It's a stdio process that *VS Code* starts on demand — a different lifecycle than your web apps.
 
-| Method | Route | What it does |
-|--------|-------|--------------|
-| GET | `/dogs` | List dogs. Filters: `?status=Available&size=Small&trait=good-with-kids` |
-| GET | `/dogs/{id}` | One dog. Returns a **bare 404** if not found — remember this for M3 |
-| POST | `/dogs` | Register a new dog |
-| POST | `/adoptions` | Adopt a dog: `{ "dogId": 4, "adopterName": "Familie Schneider" }`. Bare **409** if already adopted |
-| GET | `/stats` | Shelter statistics |
+## The three moving parts
+
+```
+Copilot (host+client) ──stdio/JSON-RPC──> DogShelter.Mcp (server)
+```
+
+1. **`Program.cs`** — `AddMcpServer().WithStdioServerTransport().WithToolsFromAssembly()`.
+   ⚠️ Logs go to **stderr** — stdout belongs to the protocol. Writing `Console.WriteLine` anywhere kills the server silently. This is the #1 gotcha of the whole workshop.
+2. **`PingTool.cs`** — `[McpServerToolType]` class + `[McpServerTool]` method. The `[Description]` is what the LLM reads to decide when to call it.
+3. **`.vscode/mcp.json`** — the launch recipe (`dotnet run --project src/DogShelter.Mcp`).
 
 ## Run it
 
-Everything at once (recommended):
+**In VS Code:** open `.vscode/mcp.json` → click **Start** above the `dog-shelter` server
+(or `Ctrl/Cmd+Shift+P` → *MCP: List Servers* → `dog-shelter` → *Start*).
+Then open Copilot Chat in **Agent mode**, check the tools icon 🔧 — `ping` should be listed.
+
+Ask Copilot: **`Ping the dog shelter server`** → it calls the tool and reports *pong*.
+
+**From a terminal** (what VS Code does under the hood):
 
 ```bash
-dotnet run --project src/DogShelter.AppHost
-```
-
-The console prints a dashboard link (`http://localhost:15000/login?t=…`) — open it to see both apps, their logs and endpoints. Fixed ports, always:
-
-| App | URL |
-|-----|-----|
-| API + Swagger | <http://localhost:5199> |
-| Web frontend | <http://localhost:5200> |
-| Aspire dashboard | <http://localhost:15000> (token link in console) |
-
-Just the API alone also works: `cd src/DogShelter.Api && dotnet run`.
-
-Quick check from a terminal:
-
-```bash
-curl http://localhost:5199/dogs
-curl http://localhost:5199/stats
+cd src/DogShelter.Mcp
+printf '%s\n' \
+ '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}' \
+ '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+ '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | dotnet run
 ```
 
 ## Expected result
 
-- Dashboard shows `api` and `web` both green/Running
-- <http://localhost:5200> shows 10 dog cards (Bruno, Frieda, Kaiser, …), all "Available"
-- Swagger UI at <http://localhost:5199> shows 5 endpoints
-
-Try it: adopt Frieda in Swagger (`POST /adoptions`, `{"dogId": 2, "adopterName": "you"}`) and watch her card flip to *Adopted 🎉* on the frontend within 5 seconds. An AI agent will do this for us later — hands-free.
-
-## The question this milestone asks
-
-Open Copilot Chat and ask: *"Which dog in my shelter would suit a family with small kids in an apartment?"*
-Copilot can read the **code**, but an agent has no way to **call** this running API. OpenAPI describes *how* to call it, not *when* or *why*. That gap is what MCP fills → switch to branch `mcp-skeleton`.
+- `tools/list` response contains one tool: `ping`
+- In Copilot Agent mode, "Ping the dog shelter server" returns *pong 🐕 — Tierheim Wuffhausen MCP server is alive*
 
 ## Troubleshooting
 
-- **Port 5199/5200/15000 already in use** → a previous run is still alive. Kill it: `lsof -ti :5199 -ti :5200 -ti :15000 | xargs kill` (macOS/Linux) or `netstat -ano | findstr 5199` + Task Manager (Windows).
-- **Dashboard asks for a token** → copy the full login URL from the console output, it contains `?t=<token>`.
-- **`dotnet: command not found` / wrong SDK** → install .NET 10 SDK, verify with `dotnet --list-sdks` (see PREREQS.md on `main`).
-- **Frontend shows "Can't reach the shelter API"** → the API isn't running (or still starting). The AppHost starts it for you; standalone, start `DogShelter.Api` first.
-- **Data reset after restart** → intentional. It's an in-memory list, not a database.
+- **Server shows red/error in VS Code** → check *Output* panel → dropdown *MCP: dog-shelter*. Most common: build error (run `dotnet build` yourself to see it) or wrong path in `mcp.json`.
+- **Tool not appearing in Copilot** → Agent mode required (not Ask mode). Click the 🔧 tools icon and verify `dog-shelter` is enabled. Restart the server after code changes — VS Code does not hot-reload MCP servers.
+- **Server starts then immediately dies** → something wrote to stdout. Grep your code for `Console.WriteLine`.
+- **First start is slow** → `dotnet run` compiles first. Subsequent starts are fast.
 
 ## Next milestone
 
 ```bash
-git checkout mcp-skeleton
+git checkout first-tool
 ```
