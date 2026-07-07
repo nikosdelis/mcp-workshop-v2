@@ -10,6 +10,8 @@ builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogL
 builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()
-    .WithToolsFromAssembly(); // finds every [McpServerToolType] class in this assembly
+    .WithToolsFromAssembly()      // finds every [McpServerToolType] class in this assembly
+    .WithResourcesFromAssembly()  // ... and [McpServerResourceType]
+    .WithPromptsFromAssembly();   // ... and [McpServerPromptType]
 
 await builder.Build().RunAsync();

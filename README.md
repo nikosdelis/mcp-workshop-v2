@@ -1,59 +1,62 @@
-# M3 · `full-tools` — Wrap everything, teach the LLM to recover
+# M4 · `finished` — Resources, prompts and the grand finale
 
-All 5 REST endpoints are now MCP tools. The new craft in this milestone: **structured errors the LLM can self-correct from**.
+Tools answered "what can the agent *do*". This milestone adds the other two MCP primitives and a finale tool that makes the agent **chain 3 tools** on one sentence.
 
 ## What's new
 
-| Tool | Wraps | File |
-|------|-------|------|
-| `list_dogs` | `GET /dogs` | `Tools/DogTools.cs` (from M2) |
-| `get_dog` | `GET /dogs/{id}` | `Tools/DogTools.cs` |
-| `add_dog` | `POST /dogs` | `Tools/DogTools.cs` |
-| `adopt_dog` | `POST /adoptions` | `Tools/AdoptionTools.cs` |
-| `shelter_stats` | `GET /stats` | `Tools/StatsTools.cs` |
+| Primitive | Name | File | Who triggers it |
+|-----------|------|------|-----------------|
+| Resource | `shelter://policy` | `Resources/ShelterResources.cs` | the **user** attaches it as context |
+| Prompt | `find_my_match` | `Prompts/ShelterPrompts.cs` | the **user** picks it from the `/` menu |
+| Tool | `generate_adoption_certificate` | `Tools/CertificateTools.cs` | the **model** decides |
 
-## The error pattern
+That third column is the mental model for the three primitives: *model-controlled* (tools), *user-controlled* (prompts), *app/user-controlled* (resources).
 
-The REST API answers a wrong id with a **bare 404** — fine for humans with DevTools, dead end for an LLM. The MCP layer translates status codes into errors with a **hint that names the tool that fixes the problem**:
+`Program.cs` gains `.WithResourcesFromAssembly().WithPromptsFromAssembly()` — same discovery pattern as tools.
 
-```json
-{"error":"dog_not_found","message":"No dog with id 99 exists in the shelter.","hint":"Call list_dogs to see all dogs and their valid ids."}
-```
+## The finale tool
+
+`generate_adoption_certificate(dogId, adopterName)` refuses to issue paperwork for a dog that isn't adopted:
 
 ```json
-{"error":"already_adopted","message":"The dog with id 6 has already been adopted.","hint":"Call list_dogs with status 'Available' to find dogs that can still be adopted."}
+{"error":"not_adopted","message":"Senta (id 10) has not been adopted yet…","hint":"Call adopt_dog with this dog's id and the adopter's name first…"}
 ```
 
-Watch what happens in Copilot: it reads the hint, calls `list_dogs`, and completes the task — no human intervention. That loop is the single biggest quality lever you have as an MCP author.
+So one sentence forces a plan: **`list_dogs` → `adopt_dog` → `generate_adoption_certificate`** — and the certificate applies shelter policy (fee waived after 180+ days) computed from live API data.
 
-Also note `adopt_dog`'s description: *"This is a real state change … Only call it when the user has clearly chosen a dog."* Descriptions are not only about *when to use* a tool — also about *when NOT to*.
+## Run the demo
 
-## Run it
+1. `dotnet run --project src/DogShelter.AppHost` — put the frontend (<http://localhost:5200>) on the beamer
+2. Restart the `dog-shelter` MCP server; 🔧 should show 7 tools + resource + prompt
+3. Copilot Chat, **Agent mode**:
 
-1. `dotnet run --project src/DogShelter.AppHost`
-2. Restart the `dog-shelter` MCP server in VS Code
-3. Copilot Chat, **Agent mode**. Try in order:
-   - **`How is the shelter doing? Any dog that's been waiting especially long?`** → `shelter_stats`
-   - **`Tell me more about dog 6`** → `get_dog`
-   - **`Adopt dog 99 for Familie Becker`** → watch the 404 hint + self-correction
-   - **`Adopt Heidi for Familie Müller`** → `list_dogs` (id lookup) → `adopt_dog`, card flips on <http://localhost:5200> 🎉
-   - **`A puppy was just found near the Hauptbahnhof, mixed breed, very playful. Register him as Strolch.`** → `add_dog`
+**The one-liner finale:**
+
+> Familie Yilmaz — two kids (4 and 7), city apartment, first dog — wants to adopt today. Find the best match according to shelter policy, adopt, and hand me the certificate.
+
+Watch: policy check → `list_dogs` (filtered) → `adopt_dog` → `generate_adoption_certificate`, card flips to *Adopted 🎉* on the beamer, certificate renders in chat. If the match is Senta (300+ days), the fee shows **0 € — waived**.
+
+**Resource demo:** Chat → *Add Context…* → *MCP Resources* → `adoption_policy`. Ask *"Summarize the rules that apply to a senior adopter."*
+
+**Prompt demo:** type `/` → `mcp.dog-shelter.find_my_match` → household: *"retired couple, 70, quiet house with garden"* → guided matching conversation.
 
 ## Expected result
 
-- 🔧 tool list shows 6 tools (ping + 5 real ones)
-- The "dog 99" prompt produces a visible recovery: failed call → `list_dogs` → sensible answer or follow-up question
-- Adoptions show up on the frontend within 5 seconds
+- `resources/list` shows `shelter://policy`, `prompts/list` shows `find_my_match`
+- The finale one-liner produces a 3-tool chain without any manual tool naming
+- Certificate for a 180+ day resident shows the waived fee
 
 ## Troubleshooting
 
-- **Copilot asks for confirmation before every tool call** → that's a feature (tool approval). Use *Continue* / *Allow for this session*.
-- **Copilot adopts the wrong dog** → your `list_dogs` output is its only source. Check the tool output in the chat expander — did it filter correctly?
-- **Errors as exceptions instead of JSON hints** → make sure you `return` the error string, don't `throw`. Thrown exceptions become generic protocol errors the LLM understands far worse.
-- **Everything else** → see M1/M2 READMEs (server restart, stdout poisoning, API not running).
+- **Resource/prompt missing** → `.WithResourcesFromAssembly()` / `.WithPromptsFromAssembly()` present in `Program.cs`? Server restarted?
+- **Agent adopts without asking** → agents are eager. The `find_my_match` prompt explicitly tells it to confirm first — use it for the guided flow, or add "ask me before adopting" to your message.
+- **Certificate for the wrong dog** → the agent passes `dogId` from its own earlier `adopt_dog` call. Check that call's arguments in the chat expander.
+- **Everything else** → see M1–M3 READMEs.
 
-## Next milestone
+## You are here
 
-```bash
-git checkout finished
 ```
+start → mcp-skeleton → first-tool → full-tools → finished ✔
+```
+
+Workshop overview and prerequisites live on the `main` branch.
