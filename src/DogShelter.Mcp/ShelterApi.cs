@@ -9,4 +9,11 @@ public static class ShelterApi
         BaseAddress = new Uri("http://localhost:5199"),
         Timeout = TimeSpan.FromSeconds(5)
     };
+
+    // Structured errors the LLM can recover from: what went wrong + which tool fixes it.
+    public static string Error(string code, string message, string hint) =>
+        $$"""{"error":"{{code}}","message":"{{message}}","hint":"{{hint}}"}""";
+
+    public const string ApiDownError = "Error: the shelter REST API is not reachable at http://localhost:5199. " +
+        "Start it with 'dotnet run --project src/DogShelter.AppHost' and try again.";
 }

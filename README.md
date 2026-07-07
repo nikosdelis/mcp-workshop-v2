@@ -1,53 +1,59 @@
-# M2 · `first-tool` — Wrap one real endpoint
+# M3 · `full-tools` — Wrap everything, teach the LLM to recover
 
-The `ping` tool proved the plumbing. Now the MCP server does something useful:
-**`list_dogs`** wraps `GET /dogs` of the running REST API.
-
-Key idea: the MCP server is a **thin wrapper**. It calls the existing API over HTTP — it does not reimplement anything. Your REST API stays the single source of truth.
+All 5 REST endpoints are now MCP tools. The new craft in this milestone: **structured errors the LLM can self-correct from**.
 
 ## What's new
 
-- `ShelterApi.cs` — one shared `HttpClient` pointed at `http://localhost:5199`
-- `Tools/DogTools.cs` — the `list_dogs` tool: builds a query string, calls `GET /dogs`, returns the JSON as-is
+| Tool | Wraps | File |
+|------|-------|------|
+| `list_dogs` | `GET /dogs` | `Tools/DogTools.cs` (from M2) |
+| `get_dog` | `GET /dogs/{id}` | `Tools/DogTools.cs` |
+| `add_dog` | `POST /dogs` | `Tools/DogTools.cs` |
+| `adopt_dog` | `POST /adoptions` | `Tools/AdoptionTools.cs` |
+| `shelter_stats` | `GET /stats` | `Tools/StatsTools.cs` |
 
-## Anatomy of a good tool
+## The error pattern
 
-```csharp
-[McpServerTool(Name = "list_dogs"), Description(
-    "List the dogs currently in the Tierheim Wuffhausen shelter. "
-    + "Use this to browse adoptable dogs, to match a dog to an adopter's wishes "
-    + "(size, traits like 'good-with-kids' or 'apartment-ok'), or to look up a dog's id by name. ...")]
+The REST API answers a wrong id with a **bare 404** — fine for humans with DevTools, dead end for an LLM. The MCP layer translates status codes into errors with a **hint that names the tool that fixes the problem**:
+
+```json
+{"error":"dog_not_found","message":"No dog with id 99 exists in the shelter.","hint":"Call list_dogs to see all dogs and their valid ids."}
 ```
 
-Three things to notice — this is 80% of MCP craft:
+```json
+{"error":"already_adopted","message":"The dog with id 6 has already been adopted.","hint":"Call list_dogs with status 'Available' to find dogs that can still be adopted."}
+```
 
-1. **The description says *when* and *why*, not just *what*.** The LLM chooses tools by reading this text. "Gets dogs" would work; "use this to match a dog to an adopter's wishes" works *better*.
-2. **Every parameter has its own `[Description]`** including valid values (`'Small', 'Medium' or 'Large'`). That's what stops the model from guessing `size="tiny"`.
-3. **Return raw JSON.** The model reads JSON fluently; don't prettify.
+Watch what happens in Copilot: it reads the hint, calls `list_dogs`, and completes the task — no human intervention. That loop is the single biggest quality lever you have as an MCP author.
+
+Also note `adopt_dog`'s description: *"This is a real state change … Only call it when the user has clearly chosen a dog."* Descriptions are not only about *when to use* a tool — also about *when NOT to*.
 
 ## Run it
 
-1. Start the shelter system: `dotnet run --project src/DogShelter.AppHost` (API must be up — the MCP server calls it live)
-2. In VS Code: restart the `dog-shelter` MCP server (*MCP: List Servers* → *Restart*) so it picks up the new tool
-3. Copilot Chat, **Agent mode**. Try:
-   - **`Which small dogs that are good with kids are in the shelter?`**
-   - **`Is there a calm dog that would be OK in an apartment?`**
+1. `dotnet run --project src/DogShelter.AppHost`
+2. Restart the `dog-shelter` MCP server in VS Code
+3. Copilot Chat, **Agent mode**. Try in order:
+   - **`How is the shelter doing? Any dog that's been waiting especially long?`** → `shelter_stats`
+   - **`Tell me more about dog 6`** → `get_dog`
+   - **`Adopt dog 99 for Familie Becker`** → watch the 404 hint + self-correction
+   - **`Adopt Heidi for Familie Müller`** → `list_dogs` (id lookup) → `adopt_dog`, card flips on <http://localhost:5200> 🎉
+   - **`A puppy was just found near the Hauptbahnhof, mixed breed, very playful. Register him as Strolch.`** → `add_dog`
 
 ## Expected result
 
-Copilot calls `list_dogs` (you'll see the tool invocation in chat — expand it to show arguments like `{"size": "Small", "trait": "good-with-kids"}`), then answers in prose: *"Frieda, a 7-year-old Dackel…"*.
-
-The frontend (<http://localhost:5200>) and Swagger still work unchanged — same API, two consumers.
+- 🔧 tool list shows 6 tools (ping + 5 real ones)
+- The "dog 99" prompt produces a visible recovery: failed call → `list_dogs` → sensible answer or follow-up question
+- Adoptions show up on the frontend within 5 seconds
 
 ## Troubleshooting
 
-- **Tool answers "the shelter REST API is not reachable"** → start the AppHost/API first. This error text is *for the LLM too* — it will tell you exactly this in chat.
-- **Copilot doesn't call the tool, answers from the code instead** → be explicit once: *"Use the dog shelter tools to check the live data."* After one success it keeps using them.
-- **`list_dogs` missing in the 🔧 tool list** → the MCP server wasn't restarted after checkout/build. Restart it; watch the *Output → MCP: dog-shelter* panel.
-- **Old tool list cached** → toggle the server off/on in the tools picker, or reload the VS Code window.
+- **Copilot asks for confirmation before every tool call** → that's a feature (tool approval). Use *Continue* / *Allow for this session*.
+- **Copilot adopts the wrong dog** → your `list_dogs` output is its only source. Check the tool output in the chat expander — did it filter correctly?
+- **Errors as exceptions instead of JSON hints** → make sure you `return` the error string, don't `throw`. Thrown exceptions become generic protocol errors the LLM understands far worse.
+- **Everything else** → see M1/M2 READMEs (server restart, stdout poisoning, API not running).
 
 ## Next milestone
 
 ```bash
-git checkout full-tools
+git checkout finished
 ```
