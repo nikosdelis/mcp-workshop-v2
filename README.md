@@ -1,61 +1,53 @@
-# M1 · `mcp-skeleton` — A minimal MCP server that says pong
+# M2 · `first-tool` — Wrap one real endpoint
 
-The shelter system from M0 (API, frontend, AppHost) is untouched. New in this milestone: `src/DogShelter.Mcp`,
-a stdio MCP server with exactly **one trivial tool** (`ping`), wired into VS Code via `.vscode/mcp.json`.
+The `ping` tool proved the plumbing. Now the MCP server does something useful:
+**`list_dogs`** wraps `GET /dogs` of the running REST API.
 
-Goal: see the full plumbing work end-to-end *before* touching the real API.
+Key idea: the MCP server is a **thin wrapper**. It calls the existing API over HTTP — it does not reimplement anything. Your REST API stays the single source of truth.
 
 ## What's new
 
-- `src/DogShelter.Mcp` — console app using the official C# SDK ([`ModelContextProtocol` 1.4.0](https://www.nuget.org/packages/ModelContextProtocol))
-- `Tools/PingTool.cs` — one attribute-decorated tool
-- `.vscode/mcp.json` — tells VS Code / Copilot how to start the server
+- `ShelterApi.cs` — one shared `HttpClient` pointed at `http://localhost:5199`
+- `Tools/DogTools.cs` — the `list_dogs` tool: builds a query string, calls `GET /dogs`, returns the JSON as-is
 
-Note: the MCP server is **not** part of the Aspire AppHost. It's a stdio process that *VS Code* starts on demand — a different lifecycle than your web apps.
+## Anatomy of a good tool
 
-## The three moving parts
-
+```csharp
+[McpServerTool(Name = "list_dogs"), Description(
+    "List the dogs currently in the Tierheim Wuffhausen shelter. "
+    + "Use this to browse adoptable dogs, to match a dog to an adopter's wishes "
+    + "(size, traits like 'good-with-kids' or 'apartment-ok'), or to look up a dog's id by name. ...")]
 ```
-Copilot (host+client) ──stdio/JSON-RPC──> DogShelter.Mcp (server)
-```
 
-1. **`Program.cs`** — `AddMcpServer().WithStdioServerTransport().WithToolsFromAssembly()`.
-   ⚠️ Logs go to **stderr** — stdout belongs to the protocol. Writing `Console.WriteLine` anywhere kills the server silently. This is the #1 gotcha of the whole workshop.
-2. **`PingTool.cs`** — `[McpServerToolType]` class + `[McpServerTool]` method. The `[Description]` is what the LLM reads to decide when to call it.
-3. **`.vscode/mcp.json`** — the launch recipe (`dotnet run --project src/DogShelter.Mcp`).
+Three things to notice — this is 80% of MCP craft:
+
+1. **The description says *when* and *why*, not just *what*.** The LLM chooses tools by reading this text. "Gets dogs" would work; "use this to match a dog to an adopter's wishes" works *better*.
+2. **Every parameter has its own `[Description]`** including valid values (`'Small', 'Medium' or 'Large'`). That's what stops the model from guessing `size="tiny"`.
+3. **Return raw JSON.** The model reads JSON fluently; don't prettify.
 
 ## Run it
 
-**In VS Code:** open `.vscode/mcp.json` → click **Start** above the `dog-shelter` server
-(or `Ctrl/Cmd+Shift+P` → *MCP: List Servers* → `dog-shelter` → *Start*).
-Then open Copilot Chat in **Agent mode**, check the tools icon 🔧 — `ping` should be listed.
-
-Ask Copilot: **`Ping the dog shelter server`** → it calls the tool and reports *pong*.
-
-**From a terminal** (what VS Code does under the hood):
-
-```bash
-cd src/DogShelter.Mcp
-printf '%s\n' \
- '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}' \
- '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
- '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | dotnet run
-```
+1. Start the shelter system: `dotnet run --project src/DogShelter.AppHost` (API must be up — the MCP server calls it live)
+2. In VS Code: restart the `dog-shelter` MCP server (*MCP: List Servers* → *Restart*) so it picks up the new tool
+3. Copilot Chat, **Agent mode**. Try:
+   - **`Which small dogs that are good with kids are in the shelter?`**
+   - **`Is there a calm dog that would be OK in an apartment?`**
 
 ## Expected result
 
-- `tools/list` response contains one tool: `ping`
-- In Copilot Agent mode, "Ping the dog shelter server" returns *pong 🐕 — Tierheim Wuffhausen MCP server is alive*
+Copilot calls `list_dogs` (you'll see the tool invocation in chat — expand it to show arguments like `{"size": "Small", "trait": "good-with-kids"}`), then answers in prose: *"Frieda, a 7-year-old Dackel…"*.
+
+The frontend (<http://localhost:5200>) and Swagger still work unchanged — same API, two consumers.
 
 ## Troubleshooting
 
-- **Server shows red/error in VS Code** → check *Output* panel → dropdown *MCP: dog-shelter*. Most common: build error (run `dotnet build` yourself to see it) or wrong path in `mcp.json`.
-- **Tool not appearing in Copilot** → Agent mode required (not Ask mode). Click the 🔧 tools icon and verify `dog-shelter` is enabled. Restart the server after code changes — VS Code does not hot-reload MCP servers.
-- **Server starts then immediately dies** → something wrote to stdout. Grep your code for `Console.WriteLine`.
-- **First start is slow** → `dotnet run` compiles first. Subsequent starts are fast.
+- **Tool answers "the shelter REST API is not reachable"** → start the AppHost/API first. This error text is *for the LLM too* — it will tell you exactly this in chat.
+- **Copilot doesn't call the tool, answers from the code instead** → be explicit once: *"Use the dog shelter tools to check the live data."* After one success it keeps using them.
+- **`list_dogs` missing in the 🔧 tool list** → the MCP server wasn't restarted after checkout/build. Restart it; watch the *Output → MCP: dog-shelter* panel.
+- **Old tool list cached** → toggle the server off/on in the tools picker, or reload the VS Code window.
 
 ## Next milestone
 
 ```bash
-git checkout first-tool
+git checkout full-tools
 ```
