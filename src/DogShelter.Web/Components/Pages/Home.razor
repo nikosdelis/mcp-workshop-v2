@@ -1,0 +1,71 @@
+@page "/"
+@inject IHttpClientFactory HttpFactory
+
+<header>
+    <h1>🐕 Tierheim Wuffhausen</h1>
+    <span>@(dogs?.Count(d => d.Status == "Available") ?? 0) dogs looking for a home · auto-refreshes every 5s</span>
+</header>
+
+<main>
+    @if (error is not null)
+    {
+        <div class="error">
+            <strong>Can't reach the shelter API.</strong> Is it running?
+            Start it with <code>dotnet run</code> in <code>src/DogShelter.Api</code>
+            (or start everything via <code>src/DogShelter.AppHost</code>).<br />
+            <small>@error</small>
+        </div>
+    }
+    else if (dogs is not null)
+    {
+        <div class="grid">
+            @foreach (var dog in dogs.OrderBy(d => d.Status).ThenBy(d => d.Name))
+            {
+                <div class="card @(dog.Status == "Adopted" ? "adopted" : "")">
+                    <h2>
+                        @dog.Name
+                        @if (dog.Status == "Adopted")
+                        {
+                            <span class="badge adopted">Adopted 🎉</span>
+                        }
+                        else
+                        {
+                            <span class="badge available">Available</span>
+                        }
+                    </h2>
+                    <div class="meta">@dog.Breed · @dog.AgeYears @(dog.AgeYears == 1 ? "year" : "years") · @dog.Size</div>
+                    <p class="desc">@dog.Description</p>
+                    <div class="chips">
+                        @foreach (var trait in dog.Traits)
+                        {
+                            <span class="chip">@trait</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</main>
+
+<footer>DogShelter.Web — a deliberately simple frontend. The real star of this workshop is the API behind it.</footer>
+
+@code {
+    private List<DogView>? dogs;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var client = HttpFactory.CreateClient("shelter");
+            dogs = await client.GetFromJsonAsync<List<DogView>>("/dogs");
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private record DogView(int Id, string Name, string Breed, int AgeYears, string Size,
+        string[] Traits, string Description, string Status, DateOnly IntakeDate);
+}
